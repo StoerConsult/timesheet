@@ -113,11 +113,11 @@ dialog::backdrop{background:rgb(10 20 40/.55)}
 .chips{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.chips button{min-width:56px;padding:0 10px}
 #pl{overflow-y:auto;flex:1;margin-top:8px;border-top:1px solid var(--line)}
 .po{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 8px;border-bottom:1px solid var(--soft);cursor:pointer}
-.po .tx{flex:1;display:flex;flex-direction:column;line-height:1.25}.po .tx small{font-size:12px;color:var(--mute)}
-.po .id{font-size:12px;color:var(--mute);white-space:nowrap}
+.po .tx{flex:1;min-width:8em;display:flex;flex-direction:column;line-height:1.25}.po .tx small{font-size:12px;color:var(--mute)}
+.po .id{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%;flex:0 1 auto}
 .po[aria-selected=true]{background:var(--soft)}
 .po.grp .tx b{color:var(--blue)}
-.po .br{min-height:40px;min-width:40px;padding:0;border-color:var(--line)}
+.po .br{min-height:40px;min-width:40px;padding:0;border-color:var(--line);font-size:18px;flex:none}
 .pfoot{font-size:13px;color:var(--mute);padding:10px 4px}
 .dlg h2{margin-bottom:4px}
 .dlg .acts{margin-bottom:0}
@@ -532,7 +532,7 @@ function renderProjBtn(){
   const need=p&&p.path===OTHER;$('edneed').textContent=need?'(required for Other)':'(optional)';
 }
 function paneForm(){$('edform').hidden=false;$('edpick').hidden=true;$('edacts').hidden=false}
-$('edproj').onclick=()=>{$('edform').hidden=true;$('edpick').hidden=false;$('edacts').hidden=true;$('pq').value='';renderPick();$('pq').focus()};
+$('edproj').onclick=()=>{$('edform').hidden=true;$('edpick').hidden=false;$('edacts').hidden=true;$('pq').value='';pkOpen.clear();renderPick();$('pq').focus()};
 $('pkback').onclick=()=>{paneForm();$('edproj').focus()};
 $('ed').oncancel=e=>{if(!$('edpick').hidden){e.preventDefault();paneForm()}};
 $('chips').onclick=e=>{const b=e.target.closest('button');if(b)$('edhours').value=b.textContent};
@@ -560,28 +560,32 @@ $('eddel').onclick=async()=>{
 };
 
 /* project search */
-let pkShown=[],pkAct=0;
+let pkShown=[],pkAct=0,pkOpen=new Set();
+const par=p=>p.split(SEP).slice(0,-1).join(SEP);
+const visible=r=>{let q=par(r.path);while(q){if(!pkOpen.has(q))return false;q=par(q)}return true};
 function search(q){
   const t=q.toLowerCase().split(/\s+/).filter(Boolean);
-  if(!t.length)return plist.rows.filter(r=>r.level===1||r.grp==='Non-project');
+  if(!t.length)return plist.rows.filter(visible);
   return plist.rows.filter(r=>t.every(x=>r.hay.includes(x)));
 }
 function renderPick(){
-  const q=$('pq').value,all=search(q);pkShown=all.slice(0,150);pkAct=pkShown.findIndex(r=>r.selectable);
-  $('pl').innerHTML=pkShown.map((r,i)=>{const segs=r.path.split(SEP),last=segs.pop(),id=r.case_id||r.project_id;
-    return `<div class="po${r.selectable?'':' grp'}" role="option" id="po${i}" data-i="${i}" aria-selected="${i===pkAct}" style="padding-left:${(r.level-1)*16+8}px"><span class="tx">${segs.length?`<small>${esc(segs.join(SEP))}</small>`:''}<b>${esc(last)}</b>${r.selectable?'':'<small>Open to choose an item</small>'}</span>${id?`<span class="id">${esc(id.replace(/;/g,'; '))}</span>`:''}${plist.kids.has(r.path)?`<button type="button" class="br" data-br="${i}" tabindex="-1" aria-label="Show items under ${esc(last)}">&#8250;</button>`:''}</div>`}).join('')+
-    `<div class="pfoot">${!plist.rows.length?'The project list is not loaded yet. ':''}${all.length>pkShown.length?`Showing ${pkShown.length} of ${all.length}. Keep typing to narrow it down.`:q.trim()?(all.length?'':'No match. Try a block number, operator or CaseID.'):'Type to search, or press › to open a group. You can book at any level.'}</div>`;
+  const q=$('pq').value,all=search(q);pkShown=all.slice(0,q.trim()?150:2000);pkAct=Math.max(0,q.trim()?pkShown.findIndex(r=>r.selectable):0);
+  $('pl').innerHTML=pkShown.map((r,i)=>{const segs=q.trim()?r.path.split(SEP):[r.path.split(SEP).pop()],last=segs.pop(),id=r.case_id||r.project_id;
+    return `<div class="po${r.selectable?'':' grp'}" role="option" id="po${i}" data-i="${i}" aria-selected="${i===pkAct}" style="padding-left:${(r.level-1)*16+8}px"><span class="tx">${segs.length?`<small>${esc(segs.join(SEP))}</small>`:''}<b>${esc(last)}</b>${r.selectable||(!q.trim()&&plist.kids.has(r.path))?'':'<small>Open to choose an item</small>'}</span>${id?`<span class="id">${esc(id.replace(/;/g,'; '))}</span>`:''}${plist.kids.has(r.path)?(q.trim()?`<button type="button" class="br" data-br="${i}" tabindex="-1" aria-label="Show items under ${esc(last)}">&#8250;</button>`:`<button type="button" class="br" data-tg="${i}" tabindex="-1" aria-expanded="${pkOpen.has(r.path)}" aria-label="${pkOpen.has(r.path)?'Collapse':'Expand'} ${esc(last)}">${pkOpen.has(r.path)?'&#9662;':'&#9656;'}</button>`):''}</div>`}).join('')+
+    `<div class="pfoot">${!plist.rows.length?'The project list is not loaded yet. ':''}${all.length>pkShown.length?`Showing ${pkShown.length} of ${all.length}. Keep typing to narrow it down.`:q.trim()?(all.length?'':'No match. Try a block number, operator or CaseID.'):'Type to search, or tap ▸ to expand a group. You can book at any level.'}</div>`;
 }
 function browse(r){$('pq').value=r.path+' ';renderPick();$('pq').focus()}
-function pick(r){if(!r)return;if(!r.selectable)return browse(r);ed.proj={path:r.path,level:r.level,grp:r.grp,project_id:r.project_id,case_id:r.case_id};renderProjBtn();paneForm();(r.path===OTHER?$('ednote'):$('edtask')).focus()}
+function toggle(r){const i=pkShown.indexOf(r);if(pkOpen.has(r.path)){for(const k of [...pkOpen])if(k===r.path||k.startsWith(r.path+SEP))pkOpen.delete(k)}else pkOpen.add(r.path);renderPick();pkAct=Math.max(0,pkShown.indexOf(r));const o=$('po'+pkAct);if(o){for(const x of $('pl').querySelectorAll('.po'))x.setAttribute('aria-selected',x===o);o.scrollIntoView({block:'nearest'})}}
+function pick(r){if(!r)return;if(!r.selectable)return $('pq').value.trim()?browse(r):toggle(r);ed.proj={path:r.path,level:r.level,grp:r.grp,project_id:r.project_id,case_id:r.case_id};renderProjBtn();paneForm();(r.path===OTHER?$('ednote'):$('edtask')).focus()}
 $('pq').addEventListener('input',renderPick);
 $('pq').addEventListener('keydown',e=>{
   const mv=n=>{if(!pkShown.length)return;pkAct=(pkAct+n+pkShown.length)%pkShown.length;for(const o of $('pl').querySelectorAll('.po'))o.setAttribute('aria-selected',+o.dataset.i===pkAct);$('po'+pkAct).scrollIntoView({block:'nearest'})};
   if(e.key==='ArrowDown'){e.preventDefault();mv(1)}else if(e.key==='ArrowUp'){e.preventDefault();mv(-1)}
   else if(e.key==='Enter'){e.preventDefault();pick(pkShown[pkAct])}
+  else if(!$('pq').value.trim()&&(e.key==='ArrowRight'||e.key==='ArrowLeft')&&pkShown[pkAct]&&plist.kids.has(pkShown[pkAct].path)&&(e.key==='ArrowRight')!==pkOpen.has(pkShown[pkAct].path)){e.preventDefault();toggle(pkShown[pkAct])}
   else if(e.key==='ArrowRight'&&pkShown[pkAct]&&plist.kids.has(pkShown[pkAct].path)&&$('pq').selectionStart===$('pq').value.length){e.preventDefault();browse(pkShown[pkAct])}
 });
-$('pl').onclick=e=>{const br=e.target.closest('[data-br]');if(br)return browse(pkShown[+br.dataset.br]);const o=e.target.closest('.po');if(o)pick(pkShown[+o.dataset.i])};
+$('pl').onclick=e=>{const tg=e.target.closest('[data-tg]');if(tg)return toggle(pkShown[+tg.dataset.tg]);const br=e.target.closest('[data-br]');if(br)return browse(pkShown[+br.dataset.br]);const o=e.target.closest('.po');if(o)pick(pkShown[+o.dataset.i])};
 
 /* ===== day actions ===== */
 $('addbtn').onclick=()=>openEditor(null);
