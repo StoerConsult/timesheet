@@ -256,8 +256,11 @@ dialog::backdrop{background:rgb(10 20 40/.55)}
     <p class="note" id="edday" style="margin:0"></p>
     <label>Project</label>
     <button type="button" class="pjbtn" id="edproj"></button>
-    <label for="edtask">Task</label>
-    <input id="edtask" maxlength="300" placeholder="What you worked on">
+    <div id="edtaskbox">
+      <label for="edtasksel">Task</label>
+      <select id="edtasksel"></select>
+      <input id="edtask" maxlength="300" placeholder="Describe the task" style="margin-top:8px" hidden>
+    </div>
     <label for="edhours">Hours</label>
     <input id="edhours" type="number" inputmode="decimal" min="0.25" max="24" step="0.25" placeholder="e.g. 7.5">
     <div class="chips" id="chips"><button type="button">1</button><button type="button">2</button><button type="button">4</button><button type="button">8</button></div>
@@ -301,7 +304,37 @@ dialog::backdrop{background:rgb(10 20 40/.55)}
 const SB_URL='https://ohwzyjhlaeguvxghihlg.supabase.co';
 const SB_KEY='sb_publishable_AGckSZ9ynmP_YeoFGZxdkw_xZ6RlO0l'; // publishable key: safe in the browser, access is limited by database rules
 const START='2026-12-14';            // first timesheet week (Monday)
-const SEP=' › ',OTHER='Non-project › Other';
+const SEP=' › ',OTHER='Non-project › Other',UNALLOC='Non-project › Unallocated';
+/* ===== task lists (edit here; "Others" is added to every list and lets staff type their own) ===== */
+const TASKS_MNO=['TP preparation','TP review','Pre-plan preparation/amendment','3D preparation','Declaration form preparation',
+  'Construction drawings preparation','Calculation preparation','CORENET submission','Liaison with project team','Liaison with MNO team',
+  'Liaison with HDB','Liaison with TC','Site survey/inspection'];
+const TASKS={
+  'Non-project › Admin':['Timesheets','Email and correspondence','Filing and documentation','Internal meeting','IT issues'],
+  'Non-project › Business development':['Marketing','Networking/events','Tender preparation','Internal meeting'],
+  'Non-project › Training':['Course/seminar','CPD','On-the-job training','Self-study'],
+  [UNALLOC]:['Waiting for assignment','Waiting for information','Waiting for site access'],
+  'Projects':['Design','Calculation preparation','Drawings preparation','Site inspection','Submission','Report writing','Meeting','Liaison with project team'],
+  'Proposals':['Proposal preparation','Site visit','Meeting'],
+};
+const OTHERS='Others';
+function taskList(path){
+  if(!path||path===OTHER||path.startsWith('Non-project'+SEP+'Leave'))return null;   // no task needed
+  for(const k of Object.keys(TASKS))if(path===k||path.startsWith(k+SEP))return [...TASKS[k],OTHERS];
+  if(path.startsWith('MNO-'))return [...TASKS_MNO,OTHERS];
+  return [OTHERS];
+}
+function renderTasks(keep){
+  const p=ed.proj,list=taskList(p&&p.path),sel=$('edtasksel'),inp=$('edtask');
+  $('edtaskbox').hidden=!list;
+  if(!list){inp.value='';return}
+  const cur=keep!==undefined?keep:(sel.value===OTHERS?S(inp.value):sel.value);
+  sel.innerHTML=(list.length>1?'<option value="">Choose a task…</option>':'')+list.map(t=>`<option>${esc(t)}</option>`).join('');
+  if(cur&&list.includes(cur)&&cur!==OTHERS){sel.value=cur;inp.value=''}
+  else if(cur||list.length===1){sel.value=OTHERS;inp.value=cur&&cur!==OTHERS?cur:''}
+  else sel.value='';
+  inp.hidden=sel.value!==OTHERS;
+}
 const COLS=['Path','Level','Group','Contract','Block','MNO','ProjectID','CaseID','Title'];
 
 /* ===== helpers ===== */
@@ -516,12 +549,13 @@ function renderWeekTable(){
 }
 
 /* ===== entry editor ===== */
+$('edtasksel').addEventListener('change',()=>{const o=$('edtasksel').value===OTHERS;$('edtask').hidden=!o;if(o)$('edtask').focus()});
 let ed=null; // {id, proj, ...}
 function openEditor(e){
   ed=e?{id:e.id,proj:{path:e.path,level:e.level,grp:e.grp,project_id:e.project_id,case_id:e.case_id}}:{id:null,proj:null};
   $('edt').textContent=e?'Edit entry':'Add entry';
   $('edday').textContent=fmt(parse(day),{weekday:'long',day:'numeric',month:'long'});
-  $('edtask').value=e?e.task:'';$('edhours').value=e?hh(e.hours):'';$('ednote').value=e?e.note:'';$('ederr').textContent='';
+  $('edtask').value='';$('edtasksel').innerHTML='';renderTasks(e?e.task:'');$('edhours').value=e?hh(e.hours):'';$('ednote').value=e?e.note:'';$('ederr').textContent='';
   $('eddel').hidden=!e;$('eddel').textContent='Delete';$('eddel').dataset.arm='';
   paneForm();renderProjBtn();$('ed').showModal();
   if(!e)setTimeout(()=>$('edproj').click(),0);
@@ -529,7 +563,7 @@ function openEditor(e){
 function renderProjBtn(){
   const p=ed.proj,b=$('edproj');
   b.innerHTML=p?pathHTML(p.path,p.case_id||p.project_id)+(inList(p)?'':' <span class="gone">No longer in list</span>'):'<span class="ph">Choose a project…</span>';
-  const need=p&&p.path===OTHER;$('edneed').textContent=need?'(required for Other)':'(optional)';
+  const need=p&&(p.path===OTHER||p.path===UNALLOC);$('edneed').textContent=need?(p.path===OTHER?'(required for Other)':'(required: why no project work?)'):'(optional)';
 }
 function paneForm(){$('edform').hidden=false;$('edpick').hidden=true;$('edacts').hidden=false}
 $('edproj').onclick=()=>{$('edform').hidden=true;$('edpick').hidden=false;$('edacts').hidden=true;$('pq').value='';pkOpen.clear();renderPick();$('pq').focus()};
@@ -538,10 +572,13 @@ $('ed').oncancel=e=>{if(!$('edpick').hidden){e.preventDefault();paneForm()}};
 $('chips').onclick=e=>{const b=e.target.closest('button');if(b)$('edhours').value=b.textContent};
 $('edcancel').onclick=()=>$('ed').close();
 $('edsave').onclick=async()=>{
-  const p=ed.proj,hours=Math.round(parseFloat($('edhours').value)*100)/100,task=S($('edtask').value),note=S($('ednote').value),err=$('ederr');
+  const p=ed.proj,hours=Math.round(parseFloat($('edhours').value)*100)/100,note=S($('ednote').value),err=$('ederr'),tl=taskList(p&&p.path),tsel=$('edtasksel').value,task=!tl?'':tsel===OTHERS?S($('edtask').value):tsel;
   if(!p)return err.textContent='Choose a project.';
   if(!(hours>0&&hours<=24))return err.textContent='Enter hours between 0.25 and 24.';
+  if(tl&&!tsel)return err.textContent='Choose a task.';
+  if(tl&&tsel===OTHERS&&!task)return err.textContent='Describe the task.';
   if(p.path===OTHER&&!note)return err.textContent='Add a note to describe the Other work.';
+  if(p.path===UNALLOC&&!note)return err.textContent='Add a note saying why there was no project work.';
   const other=sum(entries.filter(x=>x.work_date===day&&x.id!==ed.id).map(x=>x.hours));
   if(other+hours>24)return err.textContent=`That makes ${hh(other+hours)} hours on this day; a day can’t exceed 24.`;
   const row={path:p.path,level:p.level||0,grp:p.grp||'',project_id:p.project_id||'',case_id:p.case_id||'',task,note,hours};
@@ -576,7 +613,7 @@ function renderPick(){
 }
 function browse(r){$('pq').value=r.path+' ';renderPick();$('pq').focus()}
 function toggle(r){const i=pkShown.indexOf(r);if(pkOpen.has(r.path)){for(const k of [...pkOpen])if(k===r.path||k.startsWith(r.path+SEP))pkOpen.delete(k)}else pkOpen.add(r.path);renderPick();pkAct=Math.max(0,pkShown.indexOf(r));const o=$('po'+pkAct);if(o){for(const x of $('pl').querySelectorAll('.po'))x.setAttribute('aria-selected',x===o);o.scrollIntoView({block:'nearest'})}}
-function pick(r){if(!r)return;if(!r.selectable)return $('pq').value.trim()?browse(r):toggle(r);ed.proj={path:r.path,level:r.level,grp:r.grp,project_id:r.project_id,case_id:r.case_id};renderProjBtn();paneForm();(r.path===OTHER?$('ednote'):$('edtask')).focus()}
+function pick(r){if(!r)return;if(!r.selectable)return $('pq').value.trim()?browse(r):toggle(r);ed.proj={path:r.path,level:r.level,grp:r.grp,project_id:r.project_id,case_id:r.case_id};renderProjBtn();renderTasks();paneForm();(taskList(r.path)?$('edtasksel'):r.path===OTHER?$('ednote'):$('edhours')).focus()}
 $('pq').addEventListener('input',renderPick);
 $('pq').addEventListener('keydown',e=>{
   const mv=n=>{if(!pkShown.length)return;pkAct=(pkAct+n+pkShown.length)%pkShown.length;for(const o of $('pl').querySelectorAll('.po'))o.setAttribute('aria-selected',+o.dataset.i===pkAct);$('po'+pkAct).scrollIntoView({block:'nearest'})};
