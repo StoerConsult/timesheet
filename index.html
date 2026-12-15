@@ -238,10 +238,11 @@ dialog::backdrop{background:rgb(10 20 40/.55)}
     </section>
     <section class="blk">
       <h2>Staff</h2>
-      <p class="note" style="margin-top:0">Only active people listed here appear in the sign-in list. Each person creates their own PIN the first time they sign in; use Reset PIN if someone forgets it (they then create a new one). Managers see everyone’s hours.</p>
+      <p class="note" style="margin-top:0">Only active people listed here appear in the sign-in list. Each person creates their own PIN the first time they sign in; use Reset PIN if someone forgets it (they then create a new one). Nobody can fill in days before their start date. Managers see everyone’s hours.</p>
       <form id="f-staff" class="inline">
         <div><label for="sname">Name</label><input id="sname" required></div>
         <div style="flex:0 1 140px"><label for="srole">Role</label><select id="srole"><option value="staff">Staff</option><option value="manager">Manager</option></select></div>
+        <div style="flex:0 1 170px"><label for="sstart">Start date</label><input id="sstart" type="date" min="2026-12-14" required></div>
         <button class="pri">Add</button>
       </form>
       <div class="scroll" id="stafftable" style="margin-top:16px"></div>
@@ -308,8 +309,9 @@ const SEP=' › ',OTHER='Non-project › Other',UNALLOC='Non-project › Unalloc
 /* ===== task lists (edit here; "Others" is added to every list and lets staff type their own) ===== */
 const TASKS_MNO=['TP preparation','TP review','Pre-plan preparation/amendment','3D preparation','Declaration form preparation',
   'Construction drawings preparation','Calculation preparation','CORENET submission','Liaison with project team','Liaison with MNO team',
-  'Liaison with HDB','Liaison with TC','Site survey/inspection','Standard details development'];
+  'Liaison with HDB','Liaison with TC','Site survey/inspection'];
 const TASKS={
+  'Non-project › Standard details':['Detail development','Drawings preparation','Calculation preparation','Review','Discussion/meeting'],
   'Non-project › Admin':['Timesheets','Email and correspondence','Filing and documentation','Internal meeting','IT issues'],
   'Non-project › Business development':['Marketing','Networking/events','Tender preparation','Internal meeting'],
   'Non-project › Training':['Course/seminar','CPD','On-the-job training','Self-study'],
@@ -356,6 +358,9 @@ function dbErr(e){
   const c=e&&e.code,m=(e&&e.message)||'';
   if(c==='42501')return 'Not allowed. If this day is submitted it is locked; ask your manager to unlock it.';
   if(/other_needs_note/.test(m))return 'Add a note to describe the Other work.';
+  if(/before_staff_start/.test(m))return 'This day is before your start date.';
+  if(/start_after_entries/.test(m))return 'Not changed: this person already has hours or a submitted day before that date.';
+  if(/staff_start_floor/.test(m))return 'The start date can’t be before 14 Dec 2026.';
   if(/entries_start|locks_start/.test(m))return 'Timesheets start from the week of 14 Dec 2026.';
   if(/no_group_booking/.test(m))return 'Choose a specific item, not a group heading.';
   if(c==='23505')return 'That already exists.';
@@ -498,6 +503,7 @@ function pathHTML(path,id,cls=''){
 
 /* ===== week & day ===== */
 function renderWeekLabel(){
+  if(me&&day<myStart()&&iso(monday(parse(myStart())))===week)day=myStart();
   const s=parse(week),e=addDays(s,6);
   $('weeklbl').textContent=(iso(monday(new Date()))===week?'This week · ':'')+fmt(s,{day:'numeric',month:'short'})+' – '+fmt(e,{day:'numeric',month:'short',year:'numeric'});
   $('prev').disabled=week<=START;
@@ -518,24 +524,25 @@ async function loadWeek(){
   entries=a.data;locks=new Map(b.data.map(l=>[l.work_date,l]));
   renderDays();renderDay();renderWeekTable();
 }
+const myStart=()=>me&&me.start_date>START?me.start_date:START;
 function renderDays(){
   const s=parse(week),t=todayIso();
   $('days').innerHTML=DAYS.map((d,i)=>{const di=iso(addDays(s,i)),h=sum(entries.filter(e=>e.work_date===di).map(e=>e.hours)),lk=locks.has(di);
-    return `<button class="dbtn${di===t?' today':''}" data-day="${di}" aria-pressed="${di===day}" aria-label="${fmt(addDays(s,i),{weekday:'long',day:'numeric',month:'long'})}, ${hh(h)} hours${lk?', submitted':''}"><span class="dn">${d}</span><span class="dd">${addDays(s,i).getDate()}</span><span class="dh">${h?hh(h)+'h':'–'}</span><span class="lk${lk?'':' off'}">${lk?'&#10003;':''}</span></button>`}).join('');
+    return `<button class="dbtn${di===t?' today':''}" data-day="${di}"${di<myStart()?' disabled style="opacity:.4"':''} aria-pressed="${di===day}" aria-label="${fmt(addDays(s,i),{weekday:'long',day:'numeric',month:'long'})}, ${hh(h)} hours${lk?', submitted':''}"><span class="dn">${d}</span><span class="dd">${addDays(s,i).getDate()}</span><span class="dh">${h?hh(h)+'h':'–'}</span><span class="lk${lk?'':' off'}">${lk?'&#10003;':''}</span></button>`}).join('');
 }
 $('days').onclick=e=>{const b=e.target.closest('[data-day]');if(!b)return;day=b.dataset.day;renderDays();renderDay()};
 
 function renderDay(){
   if(!me)return;
-  const d=parse(day),list=entries.filter(e=>e.work_date===day),lk=locks.get(day),tot=sum(list.map(e=>e.hours));
+  const d=parse(day),list=entries.filter(e=>e.work_date===day),lk=locks.get(day),tot=sum(list.map(e=>e.hours)),early=day<myStart();
   $('daylbl').textContent=fmt(d,{weekday:'long',day:'numeric',month:'long'});
   $('daytotal').textContent=hh(tot);
   const st=$('daystatus');st.className='st'+(lk?' on':'');
-  st.textContent=lk?`Submitted ${new Date(lk.submitted_at).toLocaleString('en-SG',{weekday:'short',hour:'2-digit',minute:'2-digit'})} · locked`:day>todayIso()?'Future day: you can plan leave now and submit on the day':'Not submitted';
+  st.textContent=lk?`Submitted ${new Date(lk.submitted_at).toLocaleString('en-SG',{weekday:'short',hour:'2-digit',minute:'2-digit'})} · locked`:early?`Before your start date (${fmt(parse(myStart()),{day:'numeric',month:'short',year:'numeric'})})`:day>todayIso()?'Future day: you can plan leave now and submit on the day':'Not submitted';
   $('list').innerHTML=list.length?list.map(e=>`<button class="ent" data-id="${esc(e.id)}"${lk?' disabled':''}><span>${pathHTML(e.path,e.case_id||e.project_id)}${inList(e)?'':' <span class="gone">No longer in list</span>'}</span><span class="hrs">${hh(e.hours)}h</span>${e.task?`<span class="tk">${esc(e.task)}</span>`:''}${e.note?`<span class="tk">Note: ${esc(e.note)}</span>`:''}</button>`).join('')
-    :`<div class="empty">${lk?'Submitted with no hours.':'No entries yet. Press Add entry.'}</div>`;
-  $('addbtn').disabled=$('copybtn').disabled=!!lk;
-  $('subbtn').disabled=!!lk||day>todayIso();
+    :`<div class="empty">${lk?'Submitted with no hours.':early?'Your timesheet starts later. Choose a day from your start date.':'No entries yet. Press Add entry.'}</div>`;
+  $('addbtn').disabled=$('copybtn').disabled=!!lk||early;
+  $('subbtn').disabled=!!lk||early||day>todayIso();
   $('subbtn').textContent=lk?'Submitted':'Submit day';
 }
 $('list').onclick=e=>{const b=e.target.closest('.ent');if(!b||b.disabled)return;openEditor(entries.find(x=>x.id===b.dataset.id))};
@@ -710,7 +717,8 @@ $('exbtn').onclick=async()=>{
 
 /* staff management */
 function renderStaff(){
-  $('stafftable').innerHTML=`<table><thead><tr><th>Name</th><th>Role</th><th>Active</th><th>PIN</th></tr></thead><tbody>${team.staff.map(p=>{const self=p.id===me.id;return `<tr data-sid="${esc(p.id)}"><td>${esc(p.name)}</td><td><select data-f="role" aria-label="Role for ${esc(p.name)}"${self?' disabled':''}><option value="staff"${p.role==='staff'?' selected':''}>Staff</option><option value="manager"${p.role==='manager'?' selected':''}>Manager</option></select></td><td><input type="checkbox" data-f="active" style="width:24px;min-height:24px" aria-label="${esc(p.name)} active"${p.active?' checked':''}${self?' disabled':''}></td><td>${p.pin_set_at?`<span class="note">set ${esc(fmt(new Date(p.pin_set_at),{day:'numeric',month:'short'}))}</span> <button type="button" class="warn" data-reset="${esc(p.id)}" style="min-height:36px">Reset PIN</button>`:'<span class="note">not created yet</span>'}</td></tr>`}).join('')}</tbody></table>`;
+  if(!$('sstart').value)$('sstart').value=todayIso()<START?START:todayIso();
+  $('stafftable').innerHTML=`<table><thead><tr><th>Name</th><th>Role</th><th>Start date</th><th>Active</th><th>PIN</th></tr></thead><tbody>${team.staff.map(p=>{const self=p.id===me.id;return `<tr data-sid="${esc(p.id)}"><td>${esc(p.name)}</td><td><select data-f="role" aria-label="Role for ${esc(p.name)}"${self?' disabled':''}><option value="staff"${p.role==='staff'?' selected':''}>Staff</option><option value="manager"${p.role==='manager'?' selected':''}>Manager</option></select></td><td><input type="date" data-f="start_date" min="${START}" value="${esc(p.start_date)}" required style="min-width:150px" aria-label="Start date for ${esc(p.name)}"></td><td><input type="checkbox" data-f="active" style="width:24px;min-height:24px" aria-label="${esc(p.name)} active"${p.active?' checked':''}${self?' disabled':''}></td><td>${p.pin_set_at?`<span class="note">set ${esc(fmt(new Date(p.pin_set_at),{day:'numeric',month:'short'}))}</span> <button type="button" class="warn" data-reset="${esc(p.id)}" style="min-height:36px">Reset PIN</button>`:'<span class="note">not created yet</span>'}</td></tr>`}).join('')}</tbody></table>`;
 }
 $('stafftable').onclick=async e=>{
   const b=e.target.closest('[data-reset]');if(!b)return;
@@ -722,14 +730,15 @@ $('stafftable').onclick=async e=>{
 };
 $('stafftable').onchange=async e=>{
   const el=e.target,tr=el.closest('tr');if(!tr)return;
-  const patch=el.dataset.f==='role'?{role:el.value}:{active:el.checked};
+  const f=el.dataset.f;if(f==='start_date'&&!el.checkValidity())return show('tmsg','Enter a start date from 14 Dec 2026 onwards.',true);
+  const patch=f==='role'?{role:el.value}:f==='start_date'?{start_date:el.value}:{active:el.checked};
   const {error}=await sb.from('staff').update(patch).eq('id',tr.dataset.sid);
-  if(error){show('tmsg',dbErr(error),true);loadTeam()}else show('tmsg','Saved.');
+  if(error){show('tmsg',dbErr(error),true);loadTeam()}else{show('tmsg','Saved.');if(f==='start_date'&&tr.dataset.sid===me.id)me.start_date=el.value}
 };
 $('f-staff').onsubmit=async e=>{
   e.preventDefault();
-  const row={name:S($('sname').value),role:$('srole').value};
-  if(!row.name)return;
+  const row={name:S($('sname').value),role:$('srole').value,start_date:$('sstart').value};
+  if(!row.name||!row.start_date)return;
   const {error}=await sb.from('staff').insert(row);
   if(error)return show('tmsg',error.code==='23505'?'Someone with that name is already on the list. Add a surname or initial.':dbErr(error),true);
   $('f-staff').reset();show('tmsg',`${row.name} added. They pick their name on the sign-in page and create a PIN.`);loadTeam();
