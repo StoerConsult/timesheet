@@ -493,8 +493,11 @@ async function loadList(){
   rows.sort((a,b)=>a.k-b.k);
   plist={rows,byPath:new Map(rows.map(r=>[r.path,r])),byCase:new Map(rows.filter(r=>r.case_id).map(r=>[r.case_id,r])),
     kids:new Set(rows.map(r=>r.path.split(SEP).slice(0,-1).join(SEP)).filter(Boolean)),meta:meta||null};
-  renderDay();renderListInfo();
+  entries=entries.map(cur);if(team.staff.length){team.entries=team.entries.map(cur);renderTeam()}
+  renderDay();renderWeekTable();renderListInfo();
 }
+// Show the register's current name for an entry (matched by CaseID). The saved record itself is not changed.
+const cur=e=>{const r=e.case_id&&plist.byCase.get(e.case_id);return r&&r.path!==e.path?{...e,path:r.path,level:r.level,grp:r.grp}:e};
 const inList=e=>e.path===OTHER||(e.case_id?plist.byCase.has(e.case_id)||plist.byPath.has(e.path):plist.byPath.has(e.path))||!plist.rows.length;
 function pathHTML(path,id,cls=''){
   const segs=S(path).split(SEP),last=segs.pop();
@@ -521,7 +524,7 @@ async function loadWeek(){
     sb.from('day_locks').select('*').eq('staff_id',me.id).gte('work_date',w).lte('work_date',end)]);
   if(w!==week)return;
   if(a.error||b.error){show('msg','Could not load your timesheet. '+dbErr(a.error||b.error),true);return}
-  entries=a.data;locks=new Map(b.data.map(l=>[l.work_date,l]));
+  entries=a.data.map(cur);locks=new Map(b.data.map(l=>[l.work_date,l]));
   renderDays();renderDay();renderWeekTable();
 }
 const myStart=()=>me&&me.start_date>START?me.start_date:START;
@@ -637,7 +640,7 @@ $('copybtn').onclick=async()=>{
   const {data,error}=await sb.from('entries').select('*').eq('staff_id',me.id).lt('work_date',day).gte('work_date',START).order('work_date',{ascending:false}).limit(60);
   if(error)return show('msg',dbErr(error),true);
   if(!data.length)return show('msg','There is no earlier day to copy from.');
-  const src=data[0].work_date,rows=data.filter(e=>e.work_date===src).reverse();
+  const src=data[0].work_date,rows=data.filter(e=>e.work_date===src).reverse().map(cur);
   if(!await ask(`Copy ${fmt(parse(src),{weekday:'long',day:'numeric',month:'short'})}?`,`This adds ${rows.length} entr${rows.length>1?'ies':'y'} (${hh(sum(rows.map(e=>e.hours)))} hours) to ${fmt(parse(day),{weekday:'long',day:'numeric',month:'short'})}. Check the hours before you submit.`,'Copy'))return;
   const {error:e2}=await sb.from('entries').insert(rows.map(e=>({staff_id:me.id,work_date:day,path:e.path,level:e.level,grp:e.grp,project_id:e.project_id,case_id:e.case_id,task:e.task,note:e.note,hours:e.hours})));
   if(e2)return show('msg',dbErr(e2),true);
@@ -666,7 +669,7 @@ async function loadTeam(){
     sb.from('day_locks').select('*').gte('work_date',w).lte('work_date',end)]);
   if(w!==week)return;
   if(s.error||e.error||l.error)return show('tmsg',dbErr(s.error||e.error||l.error),true);
-  team={staff:s.data,entries:e.data,locks:l.data};show('tmsg','');
+  team={staff:s.data,entries:e.data.map(cur),locks:l.data};show('tmsg','');
   renderTeam();renderStaff();renderListInfo();
 }
 function renderTeam(){
@@ -706,7 +709,7 @@ $('exbtn').onclick=async()=>{
     const who=new Map(st.map(s=>[s.id,s])),L=new Map(lk.map(l=>[l.staff_id+'|'+l.work_date,l]));
     const q=v=>{const s=String(v??'');return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
     const out=[['Date','Day','Staff','Group','Path','Level','ProjectID','CaseID','InList','Task','Hours','Note','Submitted','SubmittedAt']];
-    for(const e of all){const s=who.get(e.staff_id)||{},l=L.get(e.staff_id+'|'+e.work_date);
+    for(const e of all.map(cur)){const s=who.get(e.staff_id)||{},l=L.get(e.staff_id+'|'+e.work_date);
       out.push([e.work_date,DAYS[(parse(e.work_date).getDay()+6)%7],s.name,e.grp,e.path,e.level||'',e.project_id,e.case_id,inList(e)?'Yes':'No',e.task,hh(e.hours),e.note,l?'Yes':'No',l?l.submitted_at:''])}
     const blob=new Blob(['﻿'+out.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`stoer-timesheet_${from}_${to}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
